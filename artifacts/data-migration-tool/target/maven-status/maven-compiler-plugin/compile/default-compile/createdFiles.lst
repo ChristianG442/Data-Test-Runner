@@ -1,0 +1,10 @@
+com/datamigration/service/TestingService.class
+com/datamigration/model/ConnectionTestResult.class
+com/datamigration/model/MigrationRequest.class
+com/datamigration/controller/MigrationController.class
+com/datamigration/model/MigrationTask.class
+com/datamigration/service/MigrationService.class
+com/datamigration/Application.class
+com/datamigration/model/TableTestResult.class
+com/datamigration/model/ConnectionConfig.class
+com/datamigration/model/MigrationEvent.class

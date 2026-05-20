@@ -466,6 +466,12 @@
                 <label>Password</label>
                 <input type="password" id="src-pass" placeholder="••••••••">
             </div>
+            <div class="form-group" style="margin-bottom: 8px;">
+                <label class="checkbox-label" style="text-transform:none; letter-spacing:normal; font-size:12px; color: var(--text-muted);">
+                    <input type="checkbox" id="src-trust-cert">
+                    Trust server certificate (skip TLS validation — use only on trusted networks)
+                </label>
+            </div>
             <button class="btn-secondary btn-sm" onclick="testConnection('source')">
                 <span id="src-test-spinner" class="spinner hidden"></span>
                 Test Connection
@@ -502,6 +508,12 @@
             <div class="form-group">
                 <label>Password</label>
                 <input type="password" id="tgt-pass" placeholder="••••••••">
+            </div>
+            <div class="form-group" style="margin-bottom: 8px;">
+                <label class="checkbox-label" style="text-transform:none; letter-spacing:normal; font-size:12px; color: var(--text-muted);">
+                    <input type="checkbox" id="tgt-trust-cert">
+                    Trust server certificate (skip TLS validation — use only on trusted networks)
+                </label>
             </div>
             <button class="btn-secondary btn-sm" onclick="testConnection('target')">
                 <span id="tgt-test-spinner" class="spinner hidden"></span>
@@ -609,12 +621,14 @@
     let doneTabls = 0;
 
     function getConfig(prefix) {
+        const trustEl = document.getElementById(prefix + '-trust-cert');
         return {
             host: document.getElementById(prefix + '-host').value.trim(),
             port: parseInt(document.getElementById(prefix + '-port').value) || 1433,
             database: document.getElementById(prefix + '-db').value.trim(),
             username: document.getElementById(prefix + '-user').value.trim(),
-            password: document.getElementById(prefix + '-pass').value
+            password: document.getElementById(prefix + '-pass').value,
+            trustServerCertificate: trustEl ? trustEl.checked : false
         };
     }
 

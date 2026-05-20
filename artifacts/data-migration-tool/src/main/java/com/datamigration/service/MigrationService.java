@@ -173,12 +173,17 @@ public class MigrationService {
         return tables;
     }
 
-    public long getRowCount(Connection conn, String tableName) {
+    /**
+     * Returns the row count for the given table.
+     * Throws SQLException explicitly so callers can distinguish errors from valid zero counts.
+     */
+    public long getRowCount(Connection conn, String tableName) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM [" + tableName + "]");
              ResultSet rs = ps.executeQuery()) {
-            return rs.next() ? rs.getLong(1) : 0;
-        } catch (Exception e) {
-            return -1;
+            if (rs.next()) {
+                return rs.getLong(1);
+            }
+            throw new SQLException("COUNT query returned no rows for table: " + tableName);
         }
     }
 

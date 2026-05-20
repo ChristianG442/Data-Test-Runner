@@ -6,6 +6,7 @@ public class ConnectionConfig {
     private String database;
     private String username;
     private String password;
+    private boolean trustServerCertificate = false;
 
     public String getHost() { return host; }
     public void setHost(String host) { this.host = host; }
@@ -22,10 +23,15 @@ public class ConnectionConfig {
     public String getPassword() { return password; }
     public void setPassword(String password) { this.password = password; }
 
+    public boolean isTrustServerCertificate() { return trustServerCertificate; }
+    public void setTrustServerCertificate(boolean trustServerCertificate) {
+        this.trustServerCertificate = trustServerCertificate;
+    }
+
     public String getJdbcUrl() {
         return String.format(
-            "jdbc:sqlserver://%s:%d;databaseName=%s;encrypt=true;trustServerCertificate=true",
-            host, port, database
+            "jdbc:sqlserver://%s:%d;databaseName=%s;encrypt=true;trustServerCertificate=%s",
+            host, port, database, trustServerCertificate ? "true" : "false"
         );
     }
 }

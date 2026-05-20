@@ -34,7 +34,7 @@ public class MigrationController {
     public ConnectionTestResult testConnection(@RequestBody ConnectionConfig config) {
         ConnectionTestResult result = new ConnectionTestResult();
         try (Connection conn = migrationService.getConnection(config)) {
-            List<String> tables = migrationService.getTables(conn);
+            List<TableInfo> tables = migrationService.getTables(conn);
             result.setSuccess(true);
             result.setTableCount(tables.size());
             result.setMessage("Connected successfully. Found " + tables.size() + " table(s).");

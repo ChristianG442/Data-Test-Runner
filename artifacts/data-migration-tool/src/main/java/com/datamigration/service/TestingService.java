@@ -1,11 +1,13 @@
 package com.datamigration.service;
 
 import com.datamigration.model.ConnectionConfig;
+import com.datamigration.model.TableInfo;
 import com.datamigration.model.TableTestResult;
 import org.springframework.stereotype.Service;
 
 import java.sql.*;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class TestingService {
@@ -24,10 +26,10 @@ public class TestingService {
         try (Connection sourceConn = migrationService.getConnection(source);
              Connection targetConn = migrationService.getConnection(target)) {
 
-            List<String> sourceTables = migrationService.getTables(sourceConn);
-            Set<String> targetTableSet = new HashSet<>(migrationService.getTables(targetConn));
+            List<TableInfo> sourceTables = migrationService.getTables(sourceConn);
+            Set<TableInfo> targetTableSet = new HashSet<>(migrationService.getTables(targetConn));
 
-            for (String table : sourceTables) {
+            for (TableInfo table : sourceTables) {
                 results.add(testTable(sourceConn, targetConn, table, targetTableSet));
             }
 
@@ -51,9 +53,9 @@ public class TestingService {
     }
 
     private TableTestResult testTable(Connection sourceConn, Connection targetConn,
-                                       String table, Set<String> targetTableSet) {
+                                       TableInfo table, Set<TableInfo> targetTableSet) {
         TableTestResult result = new TableTestResult();
-        result.setTableName(table);
+        result.setTableName(table.getQualifiedName());
         List<String> issues = new ArrayList<>();
 
         if (!targetTableSet.contains(table)) {
@@ -107,16 +109,17 @@ public class TestingService {
     }
 
     /**
-     * Checks whether any non-nullable column in the target table contains NULL values.
-     * Throws SQLException so callers can surface errors explicitly rather than silently ignoring them.
+     * Checks that no non-nullable column in the target table contains NULL values.
+     * Throws SQLException so the caller can surface the error explicitly.
      */
-    private String runNullCheck(Connection sourceConn, Connection targetConn, String tableName) throws SQLException {
+    private String runNullCheck(Connection sourceConn, Connection targetConn, TableInfo table) throws SQLException {
         String sql = "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS " +
-                     "WHERE TABLE_NAME = ? AND IS_NULLABLE = 'NO'";
+                     "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND IS_NULLABLE = 'NO'";
 
         List<String> nonNullCols = new ArrayList<>();
         try (PreparedStatement ps = sourceConn.prepareStatement(sql)) {
-            ps.setString(1, tableName);
+            ps.setString(1, table.getSchema());
+            ps.setString(2, table.getName());
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     nonNullCols.add(rs.getString(1));
@@ -125,7 +128,7 @@ public class TestingService {
         }
 
         for (String col : nonNullCols) {
-            String checkSql = "SELECT COUNT(*) FROM [" + tableName + "] WHERE [" + col + "] IS NULL";
+            String checkSql = "SELECT COUNT(*) FROM " + table.getQualifiedName() + " WHERE [" + col + "] IS NULL";
             try (PreparedStatement ps = targetConn.prepareStatement(checkSql);
                  ResultSet rs = ps.executeQuery()) {
                 if (rs.next() && rs.getLong(1) > 0) {
@@ -137,28 +140,29 @@ public class TestingService {
     }
 
     /**
-     * Samples up to PK_SPOT_CHECK_LIMIT primary key values from the source table and
-     * verifies each exists in the target. Also verifies no extra rows are present in the
-     * target that don't exist in the source.
+     * Samples up to PK_SPOT_CHECK_LIMIT primary key values from source and verifies each
+     * exists in target. Uses a single concatenated string expression for both single-column
+     * and composite PKs so exactly one column is always read from the ResultSet.
      *
-     * Returns a failure message if any mismatch is found, null if all spot-checked PKs match.
-     * Throws SQLException on query errors so callers can report them explicitly.
+     * Throws SQLException on query errors so the caller can report them explicitly.
      */
-    private String runPkSpotCheck(Connection sourceConn, Connection targetConn, String tableName) throws SQLException {
-        List<String> pkCols = getPrimaryKeyColumns(sourceConn, tableName);
+    private String runPkSpotCheck(Connection sourceConn, Connection targetConn, TableInfo table) throws SQLException {
+        List<String> pkCols = getPrimaryKeyColumns(sourceConn, table);
         if (pkCols.isEmpty()) {
             return null;
         }
 
-        String pkExpr = buildPkExpression(pkCols);
+        String pkKeyExpr = buildPkKeyExpression(pkCols);
+        String qualName = table.getQualifiedName();
 
-        String sourceSql = "SELECT TOP " + PK_SPOT_CHECK_LIMIT + " " + pkExpr +
-                           " FROM [" + tableName + "] ORDER BY " + pkExpr;
+        String sourceSql = "SELECT TOP " + PK_SPOT_CHECK_LIMIT + " " + pkKeyExpr + " AS pk_key " +
+                           "FROM " + qualName + " ORDER BY " + pkKeyExpr;
         Set<String> sourcePks = new LinkedHashSet<>();
         try (PreparedStatement ps = sourceConn.prepareStatement(sourceSql);
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                sourcePks.add(buildPkKey(rs, pkCols.size()));
+                String key = rs.getString(1);
+                if (key != null) sourcePks.add(key);
             }
         }
 
@@ -167,38 +171,46 @@ public class TestingService {
         }
 
         String inClause = buildInClause(sourcePks);
-        String targetSql = "SELECT " + pkExpr + " FROM [" + tableName + "] WHERE " + pkExpr + " IN (" + inClause + ")";
+        String targetSql = "SELECT " + pkKeyExpr + " AS pk_key FROM " + qualName +
+                           " WHERE " + pkKeyExpr + " IN (" + inClause + ")";
         Set<String> targetPks = new LinkedHashSet<>();
         try (PreparedStatement ps = targetConn.prepareStatement(targetSql);
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                targetPks.add(buildPkKey(rs, pkCols.size()));
+                String key = rs.getString(1);
+                if (key != null) targetPks.add(key);
             }
         }
 
-        Set<String> missingInTarget = new LinkedHashSet<>(sourcePks);
-        missingInTarget.removeAll(targetPks);
+        Set<String> missing = new LinkedHashSet<>(sourcePks);
+        missing.removeAll(targetPks);
 
-        if (!missingInTarget.isEmpty()) {
-            int count = missingInTarget.size();
-            String sample = missingInTarget.stream().limit(3).reduce((a, b) -> a + ", " + b).orElse("");
+        if (!missing.isEmpty()) {
+            int count = missing.size();
+            String sample = missing.stream().limit(3).collect(Collectors.joining(", "));
             return "PK spot-check: " + count + " source key(s) missing from target (sample: " + sample + ")";
         }
-
         return null;
     }
 
-    private List<String> getPrimaryKeyColumns(Connection conn, String tableName) throws SQLException {
+    /**
+     * Returns an ordered list of primary key column names for the given table,
+     * using schema-qualified INFORMATION_SCHEMA lookup.
+     */
+    private List<String> getPrimaryKeyColumns(Connection conn, TableInfo table) throws SQLException {
         String sql = "SELECT kcu.COLUMN_NAME " +
                      "FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc " +
                      "JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu " +
                      "  ON tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME " +
+                     " AND tc.TABLE_SCHEMA = kcu.TABLE_SCHEMA " +
                      " AND tc.TABLE_NAME = kcu.TABLE_NAME " +
-                     "WHERE tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = 'PRIMARY KEY' " +
+                     "WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? " +
+                     "  AND tc.CONSTRAINT_TYPE = 'PRIMARY KEY' " +
                      "ORDER BY kcu.ORDINAL_POSITION";
         List<String> cols = new ArrayList<>();
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, tableName);
+            ps.setString(1, table.getSchema());
+            ps.setString(2, table.getName());
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     cols.add(rs.getString(1));
@@ -208,29 +220,17 @@ public class TestingService {
         return cols;
     }
 
-    private String buildPkExpression(List<String> pkCols) {
+    /**
+     * Builds a single string expression that concatenates all PK columns.
+     * Always produces exactly one column in the ResultSet for consistent single-index reads.
+     */
+    private String buildPkKeyExpression(List<String> pkCols) {
         if (pkCols.size() == 1) {
-            return "CAST([" + pkCols.get(0) + "] AS NVARCHAR(500))";
+            return "ISNULL(CAST([" + pkCols.get(0) + "] AS NVARCHAR(500)), N'')";
         }
-        StringBuilder sb = new StringBuilder("CONCAT(");
-        for (int i = 0; i < pkCols.size(); i++) {
-            if (i > 0) sb.append(",'|',");
-            sb.append("CAST([").append(pkCols.get(i)).append("] AS NVARCHAR(500))");
-        }
-        sb.append(")");
-        return sb.toString();
-    }
-
-    private String buildPkKey(ResultSet rs, int colCount) throws SQLException {
-        if (colCount == 1) {
-            return String.valueOf(rs.getObject(1));
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 1; i <= colCount; i++) {
-            if (i > 1) sb.append("|");
-            sb.append(rs.getObject(i));
-        }
-        return sb.toString();
+        return pkCols.stream()
+            .map(c -> "ISNULL(CAST([" + c + "] AS NVARCHAR(200)), N'')")
+            .collect(Collectors.joining(" + N'|' + "));
     }
 
     private String buildInClause(Set<String> values) {

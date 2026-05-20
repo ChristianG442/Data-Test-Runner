@@ -1,0 +1,29 @@
+kind = "web"
+previewPath = "/"
+title = "Data Migration Tool"
+version = "1.0.0"
+id = "artifacts/data-migration-tool"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 18289
+
+[services.development]
+run = "cd artifacts/data-migration-tool && mvn spring-boot:run -Dspring-boot.run.jvmArguments='-Xmx512m'"
+
+[services.production]
+
+[services.production.build]
+args = [ "mvn", "package", "-DskipTests", "-f", "artifacts/data-migration-tool/pom.xml" ]
+
+[services.production.run]
+args = [ "java", "-jar", "artifacts/data-migration-tool/target/data-migration-tool-0.0.1-SNAPSHOT.jar" ]
+
+[services.env]
+PORT = "18289"
